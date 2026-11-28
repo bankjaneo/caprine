@@ -842,6 +842,21 @@ async function observeAutoscroll(): Promise<void> {
 		return;
 	}
 
+	// Tolerance for "the viewport is at the bottom". Anything above it means the
+	// user scrolled away, and their position must be left alone.
+	const bottomTolerance = 4;
+
+	let logElement: HTMLElement | undefined;
+	let chatElement: HTMLElement | undefined;
+	let conversationPath = location.pathname;
+	let messageObserver: MutationObserver | undefined;
+	let unhookScroll: (() => void) | undefined;
+	let lastScrollTop = 0;
+	let userScrolledUp = false;
+
+	const isAtBottom = (element: HTMLElement): boolean =>
+		element.scrollHeight - element.scrollTop - element.clientHeight <= bottomTolerance;
+
 	const scrollToBottom = (scrollableElement: HTMLElement): void => {
 		scrollableElement.scroll({
 			top: Number.MAX_SAFE_INTEGER,
@@ -852,34 +867,86 @@ async function observeAutoscroll(): Promise<void> {
 	const hookMessageObserver = async (): Promise<void> => {
 		const log = await elementReady<HTMLElement>('[role=log]', {stopOnDomReady: false});
 
-		if (log) {
-			// The log itself is not scrollable; its first scrollable descendant is.
-			const chatElement = [...log.querySelectorAll<HTMLElement>('*')].find(element => {
-				const {overflowY} = getComputedStyle(element);
-				return overflowY === 'auto' || overflowY === 'scroll';
-			}) ?? log;
-
-			// Scroll to the bottom when opening different conversation
-			scrollToBottom(chatElement);
-
-			const messageObserver = new MutationObserver((record: MutationRecord[]) => {
-				const newMessages: MutationRecord[] = record.filter(record =>
-					// The mutation is an addition
-					record.addedNodes.length > 0
-					// ... of a div       (skip the "seen" status change)
-					&& (record.addedNodes[0] as HTMLElement).tagName === 'DIV'
-					// ... at the bottom       (skip previous messages added when scrolling up)
-					&& (record.target === chatElement || chatElement.lastElementChild?.contains(record.target)),
-				);
-
-				if (newMessages.length > 0) {
-					// Scroll to the bottom when there are new messages
-					scrollToBottom(chatElement);
-				}
-			});
-
-			messageObserver.observe(chatElement, {childList: true, subtree: true});
+		if (!log) {
+			return;
 		}
+
+		// The log itself is not scrollable; its first scrollable descendant is.
+		const scroller = [...log.querySelectorAll<HTMLElement>('*')].find(element => {
+			const {overflowY} = getComputedStyle(element);
+			return overflowY === 'auto' || overflowY === 'scroll';
+		}) ?? log;
+
+		// Already hooked to this conversation. Re-hooking on every change would
+		// stack up observers that all fight over the scroll position.
+		if (log === logElement && scroller === chatElement) {
+			// Opening another conversation can reuse the same nodes, so follow the
+			// URL to still land at the bottom of the new one.
+			if (location.pathname !== conversationPath) {
+				conversationPath = location.pathname;
+				userScrolledUp = false;
+				lastScrollTop = scroller.scrollTop;
+				scrollToBottom(scroller);
+			}
+
+			return;
+		}
+
+		messageObserver?.disconnect();
+		unhookScroll?.();
+
+		logElement = log;
+		chatElement = scroller;
+		conversationPath = location.pathname;
+
+		// Follow new messages only until the user scrolls up. Distance alone is not
+		// enough: after "Jump to bottom" a light scroll stays close to the bottom,
+		// and the log mutates constantly (older history, typing, seen states), so
+		// each mutation would pull the viewport back down.
+		const handleScroll = (): void => {
+			const {scrollTop} = scroller;
+
+			if (scrollTop < lastScrollTop - 2) {
+				userScrolledUp = true;
+			} else if (isAtBottom(scroller)) {
+				userScrolledUp = false;
+			}
+
+			lastScrollTop = scrollTop;
+		};
+
+		scroller.addEventListener('scroll', handleScroll, {passive: true});
+		unhookScroll = () => {
+			scroller.removeEventListener('scroll', handleScroll);
+		};
+
+		// Scroll to the bottom when opening different conversation
+		userScrolledUp = false;
+		lastScrollTop = scroller.scrollTop;
+		scrollToBottom(scroller);
+
+		messageObserver = new MutationObserver((records: MutationRecord[]) => {
+			// Only follow new messages while the user is still at the bottom.
+			// Loading older history mutates the log too, so deciding this from where
+			// the mutation landed pulls the viewport back down on every scroll up.
+			if (userScrolledUp) {
+				return;
+			}
+
+			const newMessages: MutationRecord[] = records.filter(record =>
+				// The mutation is an addition
+				record.addedNodes.length > 0
+				// ... of a div       (skip the "seen" status change)
+				&& (record.addedNodes[0] as HTMLElement).tagName === 'DIV',
+			);
+
+			if (newMessages.length > 0) {
+				// Scroll to the bottom when there are new messages
+				scrollToBottom(scroller);
+			}
+		});
+
+		messageObserver.observe(scroller, {childList: true, subtree: true});
 	};
 
 	hookMessageObserver();
