@@ -960,6 +960,12 @@ ipc.answerRenderer(
 		}
 
 		notification.on('click', () => {
+			// Clicking the banner has to activate the app, not just raise the window;
+			// a menu-bar app stays behind the frontmost one otherwise
+			if (is.macos) {
+				app.focus({steal: true});
+			}
+
 			showAndFocusWindow(mainWindow);
 			sendAction('notification-callback', {
 				callbackName: 'onclick',
