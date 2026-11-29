@@ -924,7 +924,6 @@ if (is.linux) {
 }
 
 const notifications = new Map();
-const notificationHrefs = new Map<number, string>();
 
 ipc.answerRenderer(
 	'notification',
@@ -938,7 +937,6 @@ ipc.answerRenderer(
 		if (notifications.has(id)) {
 			notifications.get(id).close();
 			notifications.delete(id);
-			notificationHrefs.delete(id);
 		}
 
 		// Skip notification if notifications are muted
@@ -955,9 +953,15 @@ ipc.answerRenderer(
 		});
 
 		notifications.set(id, notification);
-		if (href) {
-			notificationHrefs.set(id, href);
-		}
+		let isReplied = false;
+
+		// A new notification with the same id may already be in the map by the time an
+		// old one closes, so only remove the entry when it is still this notification.
+		const forgetNotification = (): void => {
+			if (notifications.get(id) === notification) {
+				notifications.delete(id);
+			}
+		};
 
 		notification.on('click', () => {
 			// Clicking the banner has to activate the app, not just raise the window;
@@ -970,14 +974,23 @@ ipc.answerRenderer(
 			sendAction('notification-callback', {
 				callbackName: 'onclick',
 				id,
-				href: notificationHrefs.get(id),
+				href,
 			});
 
-			notifications.delete(id);
-			notificationHrefs.delete(id);
+			forgetNotification();
 		});
 
 		notification.on('reply', (_event, reply: string) => {
+			// A toast can deliver the same reply twice. The notification is deleted after
+			// the first one, so a second event would otherwise be sent without its href
+			// and the reply would land in whatever conversation is open at that point.
+			if (isReplied) {
+				console.warn('Ignored duplicate notification reply event');
+				return;
+			}
+
+			isReplied = true;
+
 			// The editor only registers typed text while the window has focus, and a reply
 			// can arrive with the app in the background
 			if (is.macos) {
@@ -990,17 +1003,15 @@ ipc.answerRenderer(
 				callbackName: 'onclick',
 				id,
 				reply,
-				href: notificationHrefs.get(id),
+				href,
 			});
 
-			notifications.delete(id);
-			notificationHrefs.delete(id);
+			forgetNotification();
 		});
 
 		notification.on('close', () => {
 			sendBackgroundAction('notification-callback', {callbackName: 'onclose', id});
-			notifications.delete(id);
-			notificationHrefs.delete(id);
+			forgetNotification();
 		});
 
 		if (!silent) {

@@ -704,6 +704,12 @@ function selectedConversationIndex(offset = 0): number {
 	return ((index % list.length) + list.length) % list.length;
 }
 
+// The list reorders when a message arrives, so an index captured before sending a
+// reply can point at a different conversation afterwards.
+function selectedConversationHref(): string | undefined {
+	return document.querySelector<HTMLAnchorElement>(selectors.selectedConversation)?.getAttribute('href') ?? undefined;
+}
+
 async function setZoom(zoomFactor: number): Promise<void> {
 	const node = document.querySelector<HTMLElement>('#zoomFactor')!;
 	node.textContent = `
@@ -1407,32 +1413,49 @@ const poll = async (predicate: () => boolean, timeout: number): Promise<boolean>
 	return retry();
 };
 
-async function openConversation(href: string): Promise<void> {
+async function openConversation(href: string): Promise<boolean> {
 	await elementReady(selectors.conversationList, {stopOnDomReady: false});
 	const link = document.querySelector<HTMLElement>(
 		`${selectors.conversationList} [role="row"] [role="link"][href="${CSS.escape(href)}"]`,
 	);
 	link?.click();
+	return Boolean(link);
 }
 
-async function waitForConversation(href: string | undefined): Promise<void> {
+const stripTrailingSlash = (value: string): string => (value.endsWith('/') ? value.slice(0, -1) : value);
+
+function isOnConversation(href: string | undefined): boolean {
 	if (!href) {
-		return;
+		return true;
+	}
+
+	const target = stripTrailingSlash(new URL(href, location.href).pathname);
+	return stripTrailingSlash(location.pathname) === target;
+}
+
+async function waitForConversation(href: string | undefined): Promise<boolean> {
+	if (!href) {
+		return true;
 	}
 
 	// Messenger navigates from its own `onclick`, but only when the notification went
 	// through the injected script, so fall back to opening the conversation ourselves
-	const stripTrailingSlash = (value: string): string => (value.endsWith('/') ? value.slice(0, -1) : value);
-	const target = stripTrailingSlash(new URL(href, location.href).pathname);
-	const onTarget = (): boolean => stripTrailingSlash(location.pathname) === target;
-	const composerBefore = document.querySelector<HTMLElement>('[contenteditable="true"]');
+	const onTarget = (): boolean => isOnConversation(href);
+	const wasOnTarget = onTarget();
+	const composerBefore = findComposer();
 
-	if (!onTarget()) {
+	if (!wasOnTarget) {
 		await poll(onTarget, 600);
 
 		if (!onTarget()) {
 			await openConversation(href);
 			await poll(onTarget, 2000);
+		}
+
+		// Never insert the reply when the navigation did not happen: that is what
+		// puts the text into the conversation that was open before.
+		if (!onTarget()) {
+			return false;
 		}
 	}
 
@@ -1440,56 +1463,109 @@ async function waitForConversation(href: string | undefined): Promise<void> {
 	// to wait for the composer even when the URL already matches: text inserted into the
 	// outgoing composer is dropped when the new conversation renders
 	await poll(() => {
-		const composer = document.querySelector<HTMLElement>('[contenteditable="true"]');
+		const composer = findComposer();
 		return Boolean(composer) && composer !== composerBefore;
 	}, 1000);
+
+	return onTarget();
+}
+
+function findComposer(): HTMLElement | undefined {
+	return document.querySelector<HTMLElement>('[role="textbox"][contenteditable="true"]')
+		?? document.querySelector<HTMLElement>('[contenteditable="true"]')
+		?? undefined;
+}
+
+// The last button in the composer region is the send control when there is text,
+// and the like/emoji control when the composer is empty.
+function findComposerButton(): HTMLElement | undefined {
+	const composer = findComposer()?.closest<HTMLElement>('[role="region"]');
+	return composer ? [...composer.querySelectorAll<HTMLElement>('[role="button"]')].at(-1) : undefined;
+}
+
+// The empty composer holds an emoji image, while the send control is an SVG. That
+// distinguishes them without relying on the localized label (which also contains a
+// randomly picked emoji).
+function isSendButton(button: HTMLElement | undefined): boolean {
+	return Boolean(button?.querySelector(':scope svg path'));
+}
+
+function composerText(): string {
+	return (findComposer()?.textContent ?? '').replaceAll('\u{200B}', '').trim();
 }
 
 // The empty composer shows an emoji-like button, and only swaps in the send
-// control once the editor has processed the insertion. The label itself is
-// localized, so compare it against the label from before the insertion.
-async function waitForSendButton(): Promise<HTMLElement | undefined> {
-	const find = (): HTMLElement | undefined => {
-		const composer = document.querySelector<HTMLElement>('[role="textbox"][contenteditable="true"]')?.closest('[role="region"]');
-		return composer ? [...composer.querySelectorAll<HTMLElement>('[role="button"]')].at(-1) : undefined;
+// control once the editor has processed the insertion. Inserting while the window
+// is still activating is dropped on a later render, so retry instead of clicking
+// whatever control happens to be in the slot.
+async function sendReply(message: string, href: string | undefined): Promise<boolean> {
+	const draftBefore = findComposer()?.textContent ?? '';
+	const maxAttempts = 3;
+
+	const attemptSend = async (attempt: number): Promise<boolean> => {
+		// A reply can be delivered twice (for example a repeated Enter in the banner).
+		// Never insert it into whatever conversation happens to be open after the
+		// first one already switched back.
+		if (!isOnConversation(href)) {
+			return false;
+		}
+
+		const inputField = findComposer();
+		if (!inputField) {
+			return false;
+		}
+
+		// The editor only fires the input events that update its state while the document
+		// has focus, so text inserted into a background window is dropped on the next render
+		await poll(() => document.hasFocus(), 1000);
+
+		if (!isOnConversation(href) || !inputField.isConnected) {
+			return false;
+		}
+
+		inputField.focus();
+		if (!inputField.contains(document.activeElement)) {
+			return attempt + 1 < maxAttempts ? attemptSend(attempt + 1) : false;
+		}
+
+		insertMessageText(message, inputField);
+
+		// Wait for the editor to swap the like control for the send control. Clicking
+		// the slot while it still shows the like control sends a like instead.
+		await poll(() => isSendButton(findComposerButton()), 1000);
+		const sendButton = findComposerButton();
+		if (!isOnConversation(href) || !inputField.isConnected || !sendButton || !isSendButton(sendButton)) {
+			// The insertion was dropped or the conversation changed under us.
+			return attempt + 1 < maxAttempts ? attemptSend(attempt + 1) : false;
+		}
+
+		sendButton.click();
+
+		// The composer clears when the editor accepts the send. Restoring the draft or
+		// switching conversations before that leaves the reply behind or lets the next
+		// conversation's empty composer turn the click into a like.
+		const sent = await poll(() => composerText() === '', 1500);
+		if (!sent) {
+			return attempt + 1 < maxAttempts ? attemptSend(attempt + 1) : false;
+		}
+
+		if (draftBefore) {
+			const composer = findComposer();
+			if (composer) {
+				composer.focus();
+				insertMessageText(draftBefore, composer);
+			}
+		}
+
+		return true;
 	};
 
-	const initialLabel = find()?.getAttribute('aria-label');
-	await poll(() => {
-		const button = find();
-		return button !== undefined && button.getAttribute('aria-label') !== initialLabel;
-	}, 1000);
-	return find();
-}
-
-async function sendReply(message: string): Promise<void> {
-	const inputField = document.querySelector<HTMLElement>('[contenteditable="true"]');
-	if (!inputField) {
-		return;
+	const sent = await attemptSend(0);
+	if (!sent) {
+		console.error('Could not send the notification reply');
 	}
 
-	// The editor only fires the input events that update its state while the document has
-	// focus, so text inserted into a background window is dropped on the next render
-	await poll(() => document.hasFocus(), 1000);
-
-	const previousMessage = inputField.textContent;
-
-	// Send message
-	inputField.focus();
-	insertMessageText(message, inputField);
-
-	const sendButton = await waitForSendButton();
-	if (!sendButton) {
-		console.error('Could not find send button');
-		return;
-	}
-
-	sendButton.click();
-
-	// Restore (possible) previous message
-	if (previousMessage) {
-		insertMessageText(previousMessage, inputField);
-	}
+	return sent;
 }
 
 function insertMessageText(text: string, inputField: HTMLElement): void {
@@ -1516,8 +1592,32 @@ ipc.answerMain('notification-callback', async (data: any) => {
 	}
 });
 
-ipc.answerMain('notification-reply-callback', async (data: any) => {
+let lastReply: {id: number; reply: string; time: number} | undefined;
+
+// A repeated Enter in the banner can deliver the same reply twice. The second one
+// would run after the first already switched back to the previous conversation.
+function isDuplicateReply(id: number, reply: string): boolean {
+	const now = Date.now();
+
+	if (!lastReply) {
+		lastReply = {id, reply, time: now};
+		return false;
+	}
+
+	const duplicate = lastReply.id === id
+		&& lastReply.reply === reply
+		&& now - lastReply.time < 1000;
+
+	lastReply = {id, reply, time: now};
+	return duplicate;
+}
+
+let replyQueue = Promise.resolve();
+
+async function handleNotificationReply(data: any): Promise<void> {
 	const previousConversation = selectedConversationIndex();
+	const previousConversationHref = selectedConversationHref();
+	const href = data.href as string | undefined;
 
 	// Still hand the callback to the page so Messenger's own `onclick` runs where the
 	// notification did come from the injected script
@@ -1529,10 +1629,41 @@ ipc.answerMain('notification-reply-callback', async (data: any) => {
 		'*',
 	);
 
-	await waitForConversation(data.href as string | undefined);
-	await sendReply(data.reply as string);
+	const onTarget = await waitForConversation(href);
+	if (!onTarget) {
+		console.error('Could not open the conversation for the notification reply');
+		return;
+	}
+
+	const sent = await sendReply(data.reply as string, href);
+	if (!sent) {
+		return;
+	}
+
+	if (previousConversationHref) {
+		const restored = await openConversation(previousConversationHref);
+		if (restored) {
+			return;
+		}
+	}
 
 	if (previousConversation >= 0) {
 		await selectConversation(previousConversation);
 	}
+}
+
+ipc.answerMain('notification-reply-callback', async (data: any) => {
+	if (isDuplicateReply(data.id as number, data.reply as string)) {
+		console.warn('Ignored duplicate notification reply');
+		return;
+	}
+
+	// Run replies one at a time so two banners cannot navigate and send at once.
+	const task = replyQueue
+		.then(async () => handleNotificationReply(data))
+		.catch((error: unknown) => {
+			console.error('Notification reply failed', error);
+		});
+	replyQueue = task;
+	return task;
 });
