@@ -410,9 +410,9 @@ Advanced users can modify the colors/styles of Caprine. Click the menu item `Cap
 
 <img src="media/screenshot-menu-bar-menu.png" width="140" align="right">
 
-You can enable `Show Menu Bar Icon` in the `Caprine Preferences` menu to have a Caprine icon in the menu bar. The icon will indicate when you have unread notifications and you can click it to toggle the Caprine window. You can also toggle the Caprine window with the global shortcut <kbd>Command</kbd> <kbd>Shift</kbd> <kbd>y</kbd>.
+You can enable `Show Menu Bar Icon` in the `Caprine Preferences` menu to have a Caprine icon in the menu bar. The icon will indicate when you have unread notifications. Click it to toggle the Caprine window, or right-click it to open the menu. You can also toggle the Caprine window with the global shortcut <kbd>Command</kbd> <kbd>Shift</kbd> <kbd>y</kbd>. The menu includes a `Show Caprine` item to bring the window back.
 
-You can also remove Caprine from the Dock and task switcher by clicking `Hide Dock Icon` menu item from the menu bar icon. There will then no longer be any menus for the window, but you can access those from the `Menu` item in the menu bar icon menu.
+You can also remove Caprine from the Dock and task switcher by unchecking `Show Dock Icon` in the menu bar icon menu. There will then no longer be any menus for the window, but you can access those from the `Menu` item in the menu bar icon menu.
 
 ### Keyboard shortcuts
 

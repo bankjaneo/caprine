@@ -431,8 +431,10 @@ function createMainWindow(): BrowserWindow {
 
 		// Workaround for https://github.com/electron/electron/issues/10023
 		win.blur();
-		if (is.macos) {
-			// On macOS we're using `app.hide()` in order to focus the previous window correctly
+		if (is.macos && app.dock?.isVisible()) {
+			// On macOS we're using `app.hide()` in order to focus the previous window correctly.
+			// Once `app.dock.hide()` has run, windows have `canHide` disabled, so
+			// `app.hide()` is a no-op; fall back to hiding the window directly.
 			app.hide();
 		} else {
 			win.hide();
