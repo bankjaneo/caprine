@@ -109,6 +109,14 @@ h1.html-h1 ~ div[role='button'][tabindex='0'] {
 	margin-left: 16px !important;
 }
 
+/* Let the main column shrink below its content's intrinsic width. Facebook
+   gives [role='main'] min-width: auto, so a pinned-message banner whose text is
+   wider than the column props the layout open and pushes the conversation info
+   panel off the right edge once the fixed-width chat list leaves less room. */
+[role='main'] {
+	min-width: 0 !important;
+}
+
 /* Cookies notification: Adjust size for smaller windows */
 ._9o-g {
 	height: 290px !important;
