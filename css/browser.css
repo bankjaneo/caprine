@@ -27,9 +27,16 @@ body {
 	font-feature-settings: 'liga', 'clig', 'kern';
 }
 
-/* View label above conversation list margin */
-.os-darwin [role='navigation'] .x1heor9g.x1qlqyl8.x1pd3egz.x1a2a7pz {
+/* View label above conversation list margin (macOS traffic lights). The main
+   Chats title needs the full offset; sub-view headers already start 40px in
+   because of the back button, so they only need the remaining 20px to line up
+   at the same x. */
+.os-darwin [role='navigation'] .x1heor9g.x1qlqyl8.x1pd3egz.x1a2a7pz:has(a[href='/messages/t/']) {
 	margin-left: 60px;
+}
+
+.os-darwin [role='navigation'] .x1heor9g.x1qlqyl8.x1pd3egz.x1a2a7pz:not(:has(a[href='/messages/t/'])) {
+	margin-left: 20px;
 }
 
 /* Hide footer at login view */
