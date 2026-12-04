@@ -37,6 +37,12 @@ body {
 	display: none;
 }
 
+/* Hide Facebook's keyboard-only "Skip to ..." links. They overlap the window
+   controls and are not useful in a desktop wrapper. */
+h1.html-h1 ~ div[role='button'][tabindex='0'] {
+	display: none !important;
+}
+
 /* Don't show outline on clickable elements & input fields */
 *[role='button'],
 *[type='text'],

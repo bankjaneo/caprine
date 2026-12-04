@@ -11,9 +11,129 @@ import config from './config';
 import {toggleMenuBarMode} from './menu-bar-mode';
 
 let tray: Tray | undefined;
+let window: BrowserWindow | undefined;
 let previousMessageCount = 0;
 
 let contextMenu: Menu;
+
+function showWindow(): void {
+	if (!window) {
+		return;
+	}
+
+	if (!window.isVisible()) {
+		window.show();
+	}
+
+	if (config.get('lastWindowState').isMaximized) {
+		window.maximize();
+	}
+
+	window.focus();
+
+	// Workaround for https://github.com/electron/electron/issues/20858
+	// `setAlwaysOnTop` stops working after hiding the window on KDE Plasma.
+	const alwaysOnTopMenuItem = Menu.getApplicationMenu()?.getMenuItemById('always-on-top');
+	if (alwaysOnTopMenuItem) {
+		window.setAlwaysOnTop(alwaysOnTopMenuItem.checked);
+	}
+}
+
+function toggleWindow(): void {
+	if (!window) {
+		return;
+	}
+
+	if (window.isVisible()) {
+		window.hide();
+	} else {
+		showWindow();
+	}
+}
+
+function buildContextMenu(): Menu {
+	const appMenu = Menu.getApplicationMenu();
+
+	const macosMenuItems: MenuItemConstructorOptions[] = is.macos
+		? [
+			{
+				label: window?.isVisible() ? 'Hide Caprine' : 'Show Caprine',
+				click() {
+					toggleWindow();
+				},
+			},
+			{
+				type: 'separator',
+			},
+			{
+				label: 'Disable Menu Bar Mode',
+				click() {
+					config.set('menuBarMode', false);
+					if (window) {
+						toggleMenuBarMode(window);
+					}
+				},
+			},
+			{
+				label: 'Show Dock Icon',
+				type: 'checkbox',
+				checked: config.get('showDockIcon'),
+				click(menuItem) {
+					config.set('showDockIcon', menuItem.checked);
+
+					if (menuItem.checked) {
+						app.dock?.show();
+					} else {
+						app.dock?.hide();
+					}
+
+					const dockMenuItem = contextMenu.getMenuItemById('dockMenu');
+					if (dockMenuItem) {
+						dockMenuItem.visible = Boolean(Menu.getApplicationMenu()) && !menuItem.checked;
+					}
+				},
+			},
+			{
+				type: 'separator',
+			},
+			{
+				id: 'dockMenu',
+				label: 'Menu',
+				visible: Boolean(appMenu) && !config.get('showDockIcon'),
+				submenu: appMenu ?? undefined,
+			},
+		]
+		: [];
+
+	return Menu.buildFromTemplate([
+		{
+			label: 'Toggle',
+			visible: !is.macos,
+			click() {
+				toggleWindow();
+			},
+		},
+		...macosMenuItems,
+		{
+			type: 'separator',
+		},
+		{
+			role: 'quit',
+		},
+	]);
+}
+
+function updateContextMenu(): void {
+	if (!tray) {
+		return;
+	}
+
+	contextMenu = buildContextMenu();
+
+	if (!is.macos) {
+		tray.setContextMenu(contextMenu);
+	}
+}
 
 export default {
 	create(win: BrowserWindow) {
@@ -21,82 +141,16 @@ export default {
 			return;
 		}
 
-		function toggleWindow(): void {
-			if (win.isVisible()) {
-				win.hide();
-			} else {
-				if (config.get('lastWindowState').isMaximized) {
-					win.maximize();
-					win.focus();
-				} else {
-					win.show();
-				}
-
-				// Workaround for https://github.com/electron/electron/issues/20858
-				// `setAlwaysOnTop` stops working after hiding the window on KDE Plasma.
-				const alwaysOnTopMenuItem = Menu.getApplicationMenu()!.getMenuItemById('always-on-top')!;
-				win.setAlwaysOnTop(alwaysOnTopMenuItem.checked);
-			}
-		}
-
-		const macosMenuItems: MenuItemConstructorOptions[] = is.macos
-			? [
-				{
-					label: 'Disable Menu Bar Mode',
-					click() {
-						config.set('menuBarMode', false);
-						toggleMenuBarMode(win);
-					},
-				},
-				{
-					label: 'Show Dock Icon',
-					type: 'checkbox',
-					checked: config.get('showDockIcon'),
-					click(menuItem) {
-						config.set('showDockIcon', menuItem.checked);
-
-						if (menuItem.checked) {
-							app.dock?.show();
-						} else {
-							app.dock?.hide();
-						}
-
-						const dockMenuItem = contextMenu.getMenuItemById('dockMenu')!;
-						dockMenuItem.visible = !menuItem.checked;
-					},
-				},
-				{
-					type: 'separator',
-				},
-				{
-					id: 'dockMenu',
-					label: 'Menu',
-					visible: !config.get('showDockIcon'),
-					submenu: Menu.getApplicationMenu()!,
-				},
-			]
-			: [];
-
-		contextMenu = Menu.buildFromTemplate([
-			{
-				label: 'Toggle',
-				visible: !is.macos,
-				click() {
-					toggleWindow();
-				},
-			},
-			...macosMenuItems,
-			{
-				type: 'separator',
-			},
-			{
-				role: 'quit',
-			},
-		]);
+		window = win;
+		contextMenu = buildContextMenu();
 
 		tray = new Tray(getIconPath(false));
 
-		tray.setContextMenu(contextMenu);
+		// On macOS we leave the context menu unset so that left-click toggles the
+		// window (as documented) and right-click opens the menu.
+		if (!is.macos) {
+			tray.setContextMenu(contextMenu);
+		}
 
 		updateToolTip(0);
 
@@ -109,15 +163,20 @@ export default {
 		tray.on('click', trayClickHandler);
 		tray.on('double-click', trayClickHandler);
 		tray.on('right-click', () => {
+			// Refresh the label so it reflects the current window visibility.
+			updateContextMenu();
 			tray?.popUpContextMenu(contextMenu);
 		});
 	},
+
+	updateContextMenu,
 
 	destroy() {
 		// Workaround for https://github.com/electron/electron/issues/14036
 		setTimeout(() => {
 			tray?.destroy();
 			tray = undefined;
+			window = undefined;
 		}, 500);
 	},
 

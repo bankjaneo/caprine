@@ -27,6 +27,7 @@ import {
 } from './util';
 import {generateSubmenu as generateEmojiSubmenu} from './emoji';
 import {toggleMenuBarMode} from './menu-bar-mode';
+import tray from './tray';
 import {caprineIconPath} from './constants';
 
 export default async function updateMenu(): Promise<Menu> {
@@ -886,6 +887,9 @@ ${debugInfo()}`;
 
 	const menu = Menu.buildFromTemplate(template);
 	Menu.setApplicationMenu(menu);
+
+	// Keep the tray's "Menu" submenu in sync with the current application menu.
+	tray.updateContextMenu();
 
 	return menu;
 }
