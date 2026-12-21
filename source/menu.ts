@@ -29,6 +29,7 @@ import {generateSubmenu as generateEmojiSubmenu} from './emoji';
 import {toggleMenuBarMode} from './menu-bar-mode';
 import tray from './tray';
 import {caprineIconPath} from './constants';
+import {presenceMenuItems} from './presence';
 
 export default async function updateMenu(): Promise<Menu> {
 	const newConversationItem: MenuItemConstructorOptions = {
@@ -637,6 +638,13 @@ Press Command/Ctrl+R in Caprine to see your changes.
 			click() {
 				sendAction('find');
 			},
+		},
+		{
+			type: 'separator',
+		},
+		...presenceMenuItems(),
+		{
+			type: 'separator',
 		},
 		{
 			label: 'Search in Conversation',

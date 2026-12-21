@@ -39,6 +39,7 @@ export type StoreType = {
 	autoHideMenuBar: boolean;
 	autoUpdate: boolean;
 	notificationsMuted: boolean;
+	notifyWhenOnline: Array<{href: string; label: string}>;
 	callRingtoneMuted: boolean;
 	hardwareAcceleration: boolean;
 	quitOnWindowClose: boolean;
@@ -197,6 +198,17 @@ const schema: Store.Schema<StoreType> = {
 	notificationsMuted: {
 		type: 'boolean',
 		default: false,
+	},
+	notifyWhenOnline: {
+		type: 'array',
+		items: {
+			type: 'object',
+			properties: {
+				href: {type: 'string'},
+				label: {type: 'string'},
+			},
+		},
+		default: [],
 	},
 	callRingtoneMuted: {
 		type: 'boolean',
