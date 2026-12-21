@@ -634,6 +634,10 @@ ipc.answerMain('jump-to-conversation', async (key: number) => {
 	await jumpToConversation(key);
 });
 
+ipc.answerMain('open-conversation', async (href: string) => {
+	await openConversation(href);
+});
+
 async function nextConversation(): Promise<void> {
 	const index = selectedConversationIndex(1);
 

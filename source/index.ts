@@ -24,6 +24,7 @@ import {is, darkMode} from 'electron-util';
 import {bestFacebookLocaleFor} from 'facebook-locales';
 import doNotDisturb from '@sindresorhus/do-not-disturb';
 import updateAppMenu from './menu';
+import {openConversation, startPresence} from './presence';
 import config, {StoreType} from './config';
 import tray from './tray';
 import {
@@ -466,6 +467,7 @@ function createMainWindow(): BrowserWindow {
 (async () => {
 	await Promise.all([ensureOnline(), app.whenReady()]);
 	await updateAppMenu();
+	startPresence(async () => updateAppMenu());
 	mainWindow = createMainWindow();
 
 	if (is.windows) {
@@ -568,12 +570,17 @@ function createMainWindow(): BrowserWindow {
 				return;
 			}
 
-			const items = conversations.slice(0, 10).map(({label, icon}, index) => ({
-				label,
+			// Online contacts first, with a green dot; the rest keep Messenger's order
+			const ordered = [
+				...conversations.filter(({online}) => online),
+				...conversations.filter(({online}) => !online),
+			];
+
+			const items = ordered.slice(0, 10).map(({label, icon, online, href}) => ({
+				label: online ? `🟢 ${label}` : label,
 				icon: nativeImage.createFromDataURL(icon),
 				click() {
-					mainWindow.show();
-					sendAction('jump-to-conversation', index + 1);
+					openConversation(href);
 				},
 			}));
 

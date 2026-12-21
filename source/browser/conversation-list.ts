@@ -159,12 +159,41 @@ function isUnreadConversation(element: HTMLElement): boolean {
 	return false;
 }
 
+// Messenger marks a contact who is online with a small green dot on the avatar
+// (rgb(63, 187, 70) in dark mode). The dot has no label or text and its classes are
+// generated, so it is found by its colour and size. Messenger only draws it while
+// the user's own Active Status is on.
+function isGreen(color: string): boolean {
+	const match = /rgba?\((?<red>\d+), (?<green>\d+), (?<blue>\d+)/.exec(color);
+	if (!match?.groups) {
+		return false;
+	}
+
+	const red = Number(match.groups.red);
+	const green = Number(match.groups.green);
+	const blue = Number(match.groups.blue);
+	return green >= 140 && red <= 110 && blue <= 120 && green - red >= 60;
+}
+
+function isOnlineConversation(element: HTMLElement): boolean {
+	for (const span of element.querySelectorAll<HTMLElement>('span')) {
+		const {width} = span.getBoundingClientRect();
+		if (width > 0 && width <= 24 && isGreen(globalThis.getComputedStyle(span).backgroundColor)) {
+			return true;
+		}
+	}
+
+	return false;
+}
+
 async function createConversationNewDesign(element: HTMLElement): Promise<Conversation> {
 	const conversation: Partial<Conversation> = {};
 
 	const link = element.querySelector('[role="link"]');
 	conversation.selected = (link?.getAttribute('aria-current') === 'page');
+	conversation.href = link?.getAttribute('href') ?? '';
 	conversation.unread = isUnreadConversation(element);
+	conversation.online = isOnlineConversation(element);
 
 	let unparsedLabel: HTMLElement | undefined;
 	for (const selector of selectors.conversationLabelSelectors) {
@@ -209,10 +238,34 @@ async function createConversationList(): Promise<Conversation[]> {
 	return conversations;
 }
 
+let lastPresence = '';
+
+// Tell the main process who is online, only when that changes
+function sendPresence(conversations: Conversation[]): void {
+	const presence = conversations
+		.filter(({href}) => href)
+		.map(({href, label, online, icon}) => ({
+			href, label, online, icon,
+		}));
+	const key = JSON.stringify(presence.map(({href, label, online}) => [href, label, online]));
+
+	if (key === lastPresence) {
+		return;
+	}
+
+	lastPresence = key;
+	ipc.callMain('presence', presence);
+}
+
 export async function sendConversationList(): Promise<void> {
 	const conversationsToRender: Conversation[] = await createConversationList();
 	ipc.callMain('conversations', conversationsToRender);
+	sendPresence(conversationsToRender);
 }
+
+// The green dot can change without a mutation the list observer watches, so check
+// presence on a slow timer too
+const PRESENCE_POLL_INTERVAL_MS = 5000;
 
 function generateStringFromNode(element: Element): string | undefined {
 	const cloneElement = element.cloneNode(true) as Element;
@@ -465,5 +518,7 @@ window.addEventListener('load', async () => {
 
 		// Setup triggers for immediate updates on focus/restore
 		setupFocusTriggers();
+
+		setInterval(async () => sendConversationList(), PRESENCE_POLL_INTERVAL_MS);
 	}
 });
